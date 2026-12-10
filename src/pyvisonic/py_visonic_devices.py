@@ -603,7 +603,7 @@ class ManageDevices(ProtocolBase):
             log.warning("A GSM Module is installed in the panel. You may see disconnections and/or seemingly random changes in alarm entity states.")
             self.send_panel_update(AlCondition.GSM_MODULE_INSTALLED)
         else:
-            log.info(f"[Process Settings]     GSM Module Not Installed {gsm_value=}")
+            log.info(f"[Process Settings]     GSM installation setting value {gsm_value=}")
 
         bell = self.eprom_manager.lookup_eprom_single(EPROM.BELL_TIME)
         log.info(f"[Process Settings]     Bell Time {type(bell)=}   {bell=}")
@@ -659,12 +659,18 @@ class ManageDevices(ProtocolBase):
                     self.panel_settings[PanelSetting.ZoneTypes].set_int(i, int(zone_data[i]))
                     self.panel_settings[PanelSetting.ZoneChime].set_int(i, int(zone_data[i]))
                     self.panel_settings[PanelSetting.DeviceTypesZones].set_int(i, int(pmaster_zone_ext_data[i][5]))  # 5 = Sensor Type
+                    log.debug(
+                        f"[Process Settings] Zone Z{i + 1:02}: PowerMaster EEPROM={to_string(pmaster_zone_ext_data[i])}, sensor_type_byte_5={pmaster_zone_ext_data[i][5]:02X}, decoded sid={int(pmaster_zone_ext_data[i][5])}"
+                    )
                     motiondel[i] = self.panel_settings[PanelSetting.ZoneDelay].data[i][0] + (256 * self.panel_settings[PanelSetting.ZoneDelay].data[i][1])
                 else:
                     self.panel_settings[PanelSetting.ZoneEnrolled].set_bool(i, zone_data[i][0:3] != bytearray.fromhex("00 00 00"))
                     self.panel_settings[PanelSetting.ZoneTypes].set_int(i, (int(zone_data[i][3])) & 0x0F)
                     self.panel_settings[PanelSetting.ZoneChime].set_int(i, ((int(zone_data[i][3])) >> 4 ) & 0x03)
                     self.panel_settings[PanelSetting.DeviceTypesZones].set_int(i, int(zone_data[i][2]))  # 2 = Sensor Type
+                    log.debug(
+                        f"[Process Settings] Zone Z{i + 1:02}: PowerMax EEPROM={to_string(zone_data[i])}, sensor_type_byte_2={zone_data[i][2]:02X}, decoded sid={int(zone_data[i][2])}"
+                    )
                     motiondel[i] = 0
             self.panel_settings[PanelSetting.ZoneDelay].data = motiondel
 

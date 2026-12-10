@@ -192,6 +192,7 @@ class ProtocolBase(AlPanelInterface, MyChecksumCalc):
         """Reset all non-permanent variables."""
         # set the event callback handlers to None
         self.on_panel_change_handler: Callable[[AlCondition, dict[str, Any] | None], None] | None = None
+        self.on_panel_communication_handler: Callable[[], None] | None = None
         self.on_new_sensor_handler: Callable[[bool, AlSensorDevice], None] | None = None
         self.on_new_switch_handler: Callable[[bool, AlSwitchDevice], None] | None = None
         self.on_new_device_handler: Callable[[bool, AlGenericDevice], None] | None = None
@@ -239,6 +240,8 @@ class ProtocolBase(AlPanelInterface, MyChecksumCalc):
         # This is the time stamp of the CRC error
         self._first_crc_error_time = get_utc_time() - timedelta(seconds=1)    # take off 1 second so the first command goes through immediately
         # This is the time stamp of the last Send
+        self._last_packet = None
+        self._last_packet_counter = 0
         self._reset_message_data()
 
     def _shutdown(self) -> None:
@@ -309,6 +312,10 @@ class ProtocolBase(AlPanelInterface, MyChecksumCalc):
     def on_panel_change(self, fn: Callable[[AlCondition, dict[str, Any] | None], None]) -> None:             # on_panel_change ( datadictionary: dict )
         """On Panel Change Callback Setter."""
         self.on_panel_change_handler = fn
+
+    def on_panel_communication(self, fn: Callable[[], None]) -> None:
+        """Set the callback for the first validated packet in each session."""
+        self.on_panel_communication_handler = fn
 
     def is_power_master(self) -> bool:
         """Are we connected to a PowerMaster panel?"""
@@ -615,6 +622,9 @@ class ProtocolBase(AlPanelInterface, MyChecksumCalc):
                     self._last_packet_counter += 1
                 else:
                     self._last_packet_counter = 0
+            elif self.on_panel_communication_handler is not None:
+                self.on_panel_communication_handler()
+
             self._last_packet = packet
 
             if self._last_packet_counter == SAME_PACKET_ERROR:

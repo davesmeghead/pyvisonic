@@ -57,6 +57,21 @@ def test_corrupt_packet_does_not_update_state_and_receiver_recovers(protocol):
     assert protocol.timeout_received
 
 
+def test_first_valid_packet_notifies_panel_communication_once(protocol) -> None:
+    """Notify the client on valid panel data, not on corrupt frames."""
+    callback = Mock()
+    protocol.on_panel_communication(callback)
+
+    protocol.data_received(bytearray.fromhex('0d 06 80 0a'))
+    callback.assert_not_called()
+
+    packet = bytearray.fromhex('0d 06 f9 0a')
+    protocol.data_received(packet)
+    protocol.data_received(packet)
+
+    callback.assert_called_once_with()
+
+
 def test_ack_clears_expected_response(protocol):
     protocol.pm_expected_response = {Receive.ACKNOWLEDGE}
     protocol.data_received(bytearray.fromhex('0d 02 fd 0a'))

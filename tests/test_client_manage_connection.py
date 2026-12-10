@@ -443,6 +443,56 @@ async def test_panel_problem_selects_reconnect_state(client: ManageConnection) -
     assert client._requested_state == ConnectionStatus.RESTART
 
 
+async def test_transport_open_is_not_logged_as_panel_reconnection(
+    client: ManageConnection,
+) -> None:
+    """Report transport availability while panel communication is still pending."""
+    client.connection_status_callback(ConnectionStatus.CONNECTED, MagicMock())
+
+    client.logger.info.assert_called_once_with(
+        "Panel transport opened; waiting for panel communication"
+    )
+
+
+async def test_panel_communication_records_interruption_timestamps(
+    client: ManageConnection,
+) -> None:
+    """Record the interval between a detected interruption and valid recovery data."""
+    client._has_communicated_once = True
+    client._record_panel_interruption()
+
+    disconnected_at = client.last_disconnection_time
+    assert disconnected_at is not None
+    assert client.last_reconnection_time is None
+    assert client.last_interruption_duration is not None
+
+    client._on_panel_communication()
+
+    assert client.last_reconnection_time is not None
+    assert client.last_reconnection_time >= disconnected_at
+    assert client.last_interruption_duration == pytest.approx(
+        (client.last_reconnection_time - disconnected_at).total_seconds()
+    )
+
+
+async def test_panel_reconnection_is_logged_after_valid_packet(
+    client: ManageConnection,
+) -> None:
+    """Do not log panel reconnection at EEPROM startup completion."""
+    client.panel_change_event(AlCondition.STARTUP_SUCCESS, None)
+    client.logger.info.assert_not_called()
+
+    client._on_panel_communication()
+    client.logger.info.assert_called_once_with("Valid panel communication received")
+
+    client.logger.info.reset_mock()
+    client._on_panel_communication()
+
+    client.logger.info.assert_called_once_with(
+        "Panel reconnection successful; valid panel communication received"
+    )
+
+
 @pytest.mark.parametrize("connection_type", list(ConnectionType))
 @pytest.mark.parametrize(
     ("first", "second"),

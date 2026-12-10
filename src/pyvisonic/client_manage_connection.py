@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any, override
 
 from serialx import BaseSerialTransport, SerialException
@@ -41,6 +42,11 @@ class ManageConnection(MaintainInterface):
         self._last_baud_rate_change_success = True
         self._requested_baud_rate = 38400
         self._system_started = False
+        self._has_communicated_once = False
+        self._interruption_started_at: datetime | None = None
+        self._last_disconnection_time: datetime | None = None
+        self._last_reconnection_time: datetime | None = None
+        self._last_interruption_duration: float | None = None
         self._flood_recovery_failures = 0
         self._flood_recovery_stable_handle: asyncio.TimerHandle | None = None
         self.panel_disconnection_counter = 0
@@ -77,6 +83,7 @@ class ManageConnection(MaintainInterface):
             offload_f4_ack=_offload_f4_ack,
         )
         self._visonic_protocol.on_panel_change(self.on_panel_change_handler)
+        self._visonic_protocol.on_panel_communication(self._on_panel_communication)
         self._visonic_protocol.on_problem(self.on_panel_problem)
         self._visonic_protocol.on_panel_event_log(self.on_panel_event_log_handler)
         self._visonic_protocol.on_new_sensor(self.on_new_sensor)
@@ -184,6 +191,10 @@ class ManageConnection(MaintainInterface):
         self, state: ConnectionStatus, cvp: VisonicProtocolClient | None = None
     ) -> None:
         """Callback from protocol CVP to handle connections and disconnections."""
+        if state == ConnectionStatus.CONNECTED:
+            self.logger.info(
+                "Panel transport opened; waiting for panel communication"
+            )
         if state == ConnectionStatus.DISCONNECTED:
             self._record_disconnection()
         if self._recovery_stop_latched:
@@ -203,9 +214,38 @@ class ManageConnection(MaintainInterface):
 
     def _record_disconnection(self) -> None:
         """Count a closed transport once after panel startup has succeeded."""
+        self._record_panel_interruption()
         if self._system_started and not self._disconnection_counted:
             self.panel_disconnection_counter += 1
             self._disconnection_counted = True
+
+    @property
+    def last_disconnection_time(self) -> datetime | None:
+        """Return when the most recent panel communication interruption began."""
+        return self._last_disconnection_time
+
+    @property
+    def last_reconnection_time(self) -> datetime | None:
+        """Return when valid panel communication most recently resumed."""
+        return self._last_reconnection_time
+
+    @property
+    def last_interruption_duration(self) -> float | None:
+        """Return the current or most recently completed interruption in seconds."""
+        if self._interruption_started_at is not None:
+            return (datetime.now(UTC) - self._interruption_started_at).total_seconds()
+        return self._last_interruption_duration
+
+    def _record_panel_interruption(self) -> None:
+        """Record the start of an interruption after communication was established."""
+        if (
+            not self._has_communicated_once
+            or self._interruption_started_at is not None
+        ):
+            return
+        self._interruption_started_at = datetime.now(UTC)
+        self._last_disconnection_time = self._interruption_started_at
+        self._notify_state_changed()
 
     def connect(self) -> bool:
         """Connect to the alarm panel using the pyvisonic library."""
@@ -250,6 +290,24 @@ class ManageConnection(MaintainInterface):
                 await self._management_task
             self._management_task = None
         await self._async_stop()
+
+    def _on_panel_communication(self) -> None:
+        """Log the first validated panel packet after protocol startup."""
+        if (interruption_started_at := self._interruption_started_at) is not None:
+            now = datetime.now(UTC)
+            self._last_reconnection_time = now
+            self._last_interruption_duration = (
+                now - interruption_started_at
+            ).total_seconds()
+            self._interruption_started_at = None
+            self._notify_state_changed()
+        if self._has_communicated_once:
+            self.logger.info(
+                "Panel reconnection successful; valid panel communication received"
+            )
+        else:
+            self.logger.info("Valid panel communication received")
+        self._has_communicated_once = True
 
     @override
     def panel_change_event(
@@ -604,6 +662,8 @@ class ManageConnection(MaintainInterface):
             self._kick_off_next_step(ConnectionStatus.RESTART)
             self._notify_state_changed()
             return
+        if termination != AlTerminationType.NO_POWERLINK_FOR_PERIOD:
+            self._record_panel_interruption()
         if termination == AlTerminationType.FLOOD_RECOVERY_FAILED:
             if self._recovery_stop_latched:
                 return
